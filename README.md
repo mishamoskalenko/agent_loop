@@ -1,3 +1,9 @@
+## Demo
+
+![Agent Loop Terminal Demo — SWE-bench Verified (pydata__xarray-4629)](docs/demo.gif)
+
+*Real 7-step autonomous trace (`benchmark/solution_1_qwen3.8-27b.json`) solving `pydata__xarray-4629` via custom MCP Docker tools and AST sandbox. Full 5-model benchmark & prompt-ablation study: [`BENCHMARK_REPORT.md`](BENCHMARK_REPORT.md).*
+
 ## Description
 
 **Agent Loop** is a custom agentic framework that autonomously solves coding tasks.
