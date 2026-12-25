@@ -1,206 +1,192 @@
+# Agent Loop
+
+A custom CodeAct autonomous coding agent built from scratch in Python with custom JSON-RPC 2.0 Model Context Protocol (MCP) servers, a per-turn subprocess execution sandbox, and a multi-LLM SWE-bench Verified evaluation harness.
+
 ## Demo
 
 ![Agent Loop Terminal Demo — SWE-bench Verified (pydata__xarray-4629)](docs/demo.gif)
 
-*Real 7-step autonomous trace (`benchmark/solution_1_qwen3.8-27b.json`) solving `pydata__xarray-4629` via custom MCP Docker tools and AST sandbox. Full 5-model benchmark & prompt-ablation study: [`BENCHMARK_REPORT.md`](BENCHMARK_REPORT.md).*
+*Real 7-step autonomous trace (`benchmark/solution_1_qwen3.8-27b.json`) solving `pydata__xarray-4629` via custom JSON-RPC 2.0 MCP Docker tools inside the isolated Python execution sandbox. Full 5-model pilot benchmark & prompt-ablation study: [`BENCHMARK_REPORT.md`](BENCHMARK_REPORT.md).*
 
-## Description
+## Overview
 
-**Agent Loop** is a custom agentic framework that autonomously solves coding tasks.
+**Agent Loop** coordinates an iterative hypothesis-and-execution loop: on each turn, an LLM emits executable Python code that runs inside an isolated child subprocess, invokes external repository/testing tools over custom JSON-RPC 2.0 MCP servers, observes stdout/stderr feedback, and refines its fix until calling `final_answer(...)`.
 
-The agent formulates programmatic hypotheses, writes executable Python code, runs it inside a secure, resource-constrained execution sandbox, interacts with environments via the Model Context Protocol (MCP), and iteratively refines its solution until all tests pass.
+Two evaluation workflows are implemented:
 
-The framework supports two distinct operational benchmarks:
-
-* **MBPP:** Algorithmic problem-solving tested against isolated assertion suites.
-* **SWE:** Real-world bug fixing in complex open-source codebases running inside isolated Docker containers.
-
-## Instructions
-
-### Installation
-
-Clone the repository and sync dependencies:
-
-```
-uv sync
-```
-
-Or via Makefile:
-
-```
-make install
-```
-
-### Environment Setup
-
-Create a `.env` file in the root directory containing your API keys:
-
-```env
-GROQ_API_KEY=your_groq_api_key_1,your_groq_api_key_2
-OPENROUTER_API_KEY=your_openrouter_api_key_1,your_openrouter_api_key_2
-```
-
-*Note: Multiple comma-separated keys per provider enable automatic rotation on rate limits.*
-
-### Execution Modes
-
-#### 1. Interactive Sandbox REPL
-
-Launch the standalone interactive sandbox:
-
-```
-uv run sandbox
-```
-
-Launch with custom configuration and MCP server over stdio:
-
-```bash
-uv run sandbox --mcp-stdio "python mcp_tools_swebench.py" sandbox_template.json
-```
-
-#### 2. Running the MBPP Agent
-
-Execute the agent on an MBPP task file:
-
-```
-uv run python -m agent_mbpp \
-  --task-file cache/mbpp_task.json \
-  --output cache/mbpp_solution.json \
-  --model-name "qwen/qwen3.8-27b" \
-  --provider-url "https://api.groq.com/openai/v1"
-```
-
-#### 3. Running the SWE-bench Agent
-
-Execute the agent on a SWE-bench task file:
-
-```
-uv run python -m agent_swebench \
-  --task-file cache/swebench_task.json \
-  --output cache/swebench_solution.json \
-  --model-name "qwen/qwen3.8-27b" \
-  --provider-url "https://api.groq.com/openai/v1"
-```
-
-#### 4. Code Quality
-
-Run static analysis:
-
-```
-make lint
-```
-
-## Resources
-
-* **SWE-bench:** (https://www.swebench.com/)
-* **Model Context Protocol (MCP):** https://modelcontextprotocol.io/
-
-### AI Usage
-AI was used as an assistive tool to design regular expressions for output extraction, refine agent system prompts, draft container shell commands for the MCP server and to draft the README.
-
+- **MBPP (`agent_mbpp.py`):** Algorithmic Python problem solving verified against assertion suites (up to 10 iterations, `max_tokens=900`).
+- **SWE-bench Verified (`agent_swebench.py`):** End-to-end bug fixing inside task-specific Docker containers (`/testbed`), producing unified `git diff` patches with automatic container lifecycle cleanup on exit, `SIGINT`, and `SIGTERM` (up to 30 iterations, `max_tokens=500`).
 
 ## System Architecture
 
-The architecture separates the agent reasoning loop, the sandboxed execution boundary, and external tool execution into independent security and operational layers.
-
+```text
+┌──────────────────────────────────────────────────────────────────────────┐
+│                  Agent Orchestrator (src/agent.py, src/llm.py)           │
+│  - OpenAI-compatible client (Groq, OpenRouter) with rate-limit retries   │
+│  - Sliding-window history trimming & 2,500-char observation cap          │
+│  - Pydantic per-step & run telemetry (StepMetrics, SolutionOutput)       │
+└────────────────────────────────────┬─────────────────────────────────────┘
+                                     │ Raw LLM Output
+                                     ▼
+┌──────────────────────────────────────────────────────────────────────────┐
+│                   Code Extraction Layer (src/extraction.py)              │
+│  - 5-stage regex fallback cascade: ```python```, <tool_call>python,      │
+│    JSON <tool_call>, ReAct (Action/Action Input), XML (<invoke>)         │
+└────────────────────────────────────┬─────────────────────────────────────┘
+                                     │ Executable Python
+                                     ▼
+┌──────────────────────────────────────────────────────────────────────────┐
+│            Execution Sandbox Boundary (src/sandbox.py, validation.py)    │
+│  - Fresh per-turn Python subprocess via subprocess.Popen                 │
+│  - Runtime safe_import hook enforcing a 20-entry stdlib allowlist        │
+│  - Restricted builtins (eval/exec deleted) & stripped host modules       │
+│  - POSIX RLIMIT_AS memory cap (512 MB) & 30s select() timeout watchdog   │
+│  - <MCP_CALL> stdio IPC bridge + injected get_manual() / final_answer()  │
+└────────────────────────────────────┬─────────────────────────────────────┘
+                                     │ JSON-RPC 2.0 (2025-03-26)
+                                     ▼
+┌──────────────────────────────────────────────────────────────────────────┐
+│           Custom MCP Client & Tool Servers (mcp_tools_*.py)              │
+│  - Dual transport client: stdio pipes & Streamable HTTP / SSE            │
+│  - Dynamic tool discovery via tools/list                                 │
+│  - mcp_tools_mbpp.py (1 tool: assertion runner)                          │
+│  - mcp_tools_swebench.py (9 Docker-bridged Git/search/edit/test tools)   │
+└──────────────────────────────────────────────────────────────────────────┘
 ```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        Agent Orchestrator                              │
-│  - Multi-Provider API Client (Groq, OpenRouter) with Key Rotation      │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ LLM Response
-                                    ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│                         Code Extraction Layer                          │
-│  - Regex extraction of ```python``` blocks                             │
-│  - Fallback parser: XML (<invoke>), Hermes JSON (<tool_call>), ReAct   │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ Executable Code
-                                    ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│                       Execution Sandbox Boundary                       │
-│  - AST Static Import Allowlist Verification                            │
-│  - Restricted Builtins & Sandboxed safe_open() Path Traversal Guard    │
-│  - POSIX Resource Envelopes (RLIMIT_AS Memory Limit, Timeout Watchdog) │
-│  - Injected Control Functions: final_answer(), get_manual()            │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ Stdio / IPC Tool Requests
-                                    ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│                        MCP Client & MCP Servers                        │
-│  - Dynamic Tool Discovery via tools/list                               │
-│  - mcp_tools_mbpp.py (Assertion test runner)                           │
-│  - mcp_tools_swebench.py (Docker bridge, Git, Code Search, File Edit)  │
-└────────────────────────────────────────────────────────────────────────┘
-```
 
-## Agent Loop Explanation
+## Execution Loop & Telemetry
 
-The central loop in `src/agent.py` coordinates the autonomous reasoning cycle:
+The core loop in `src/agent.py` manages each turn as follows:
 
-1. **Prompt Construction & Manual Injection:**
-The agent is initialized with a structured system prompt that incorporates the **Sandbox Manual** dynamically generated from the connected MCP server's `tools/list` schema.
-2. **Generation:**
-The orchestrator sends the conversation history to the configured LLM endpoint via `LLMClient`. Token usage, latency, and retries are recorded per step.
-3. **Code Extraction:**
-`extract_code()` parses the model output.
-4. **Execution in Sandbox:**
-The extracted code is passed into `sandbox()`. Tool invocations emit `<MCP_CALL>` markers captured over standard I/O, forwarded to the MCP server, and returned back into the sandboxed process namespace.
-5. **Observation Feedback & Context Trimming:**
-The stdout, stderr, or tool feedback is returned to the model as an `Observation`. To respect strict cumulative input token limits without losing grounding, the agent maintains the original prompt instructions while applying a sliding window across intermediate steps.
-6. **Termination via `final_answer`:**
-When the task is verified, the agent executes `final_answer(...)`, passing either the Python function code (MBPP) or the git diff patch (SWE-bench). The sandbox intercepts this call, terminates execution cleanly, and serializes the complete run metadata into `solution.json`.
+1. **Tool Discovery & Prompt Construction:** `MCPClient.list_tools()` queries the connected MCP server (`initialize` → `notifications/initialized` → `tools/list`) so tool signatures are injected into the system prompt and exposed as callable Python functions inside the sandbox.
+2. **Generation & Retry Handling (`src/llm.py`):** `LLMClient` calls Groq or OpenRouter via the OpenAI-compatible API with automatic retries and backoff on HTTP `429` rate limits (`max_retries=3`).
+3. **Multi-Format Code Extraction (`src/extraction.py`):** Extracts ```` ```python ``` ```` blocks first, falling back sequentially to `<tool_call>python`, JSON `<tool_call>`, ReAct `Action`/`Action Input`, and XML `<invoke><parameter>` payloads translated into Python calls.
+4. **Sandboxed Execution & Tool IPC (`src/sandbox.py`):** Runs extracted code in a fresh child subprocess. Generated tool wrapper functions emit `<MCP_CALL>:{...}` markers on `stdout`; the parent `select.select` loop intercepts each call, forwards it via `MCPClient.call_tool()`, and returns the JSON result on child `stdin`.
+5. **Context Bounding & Structured Logging:** Observations are truncated to `2,500` characters, and conversation history uses sliding-window trimming (`messages[:2] + messages[-4:]` once exceeding 6 messages) to retain the system/task prompts plus the latest two interaction turns. Every turn is recorded with Pydantic (`StepMetrics`) and serialized into `SolutionOutput`.
+6. **Termination:** Calling `final_answer(...)` prints `<Answer>...</Answer>`, stopping the loop and writing the final code or `git diff` patch to JSON.
 
+## Sandbox Isolation Design
 
-## Sandbox Design
+Untrusted LLM-generated Python is executed in a constrained per-turn child process using Python's standard library (`src/sandbox.py`, `src/validation.py`):
 
-Running untrusted LLM-generated code requires strict isolation boundaries. The sandbox enforces security using standard Python libraries without third-party frameworks:
+- **Per-Turn Subprocess Boundary:** Each turn launches a fresh `subprocess.Popen([sys.executable, "-u", "-c", ...])` process rather than running `exec()` in the host interpreter.
+- **Runtime Import Allowlist (`safe_import`):** Replaces `builtins.__import__` with a runtime allowlist hook permitting only **20 entries** defined in `SandboxConfig.authorized_imports` (`math`, `math.*`, `collections`, `collections.*`, `itertools`, `re`, `json`, `typing`, `typing.*`, `functools`, `operator`, `heapq`, `bisect`, `copy`, `string`, `random`, `datetime`, `datetime.*`, `array`, `cmath`). All other imports (such as `os`, `sys`, `subprocess`, or `socket`) raise `ImportError`.
+- **Restricted Builtins & Namespace Stripping:** Removes `eval` and `exec` from `builtins`, overrides `builtins.open`, and deletes `os`, `resource`, and `builtins` from the child global namespace before running model code so repository interactions go through explicit MCP tool calls rather than direct host filesystem calls.
+- **Memory Cap:** Enforces a virtual memory limit via POSIX `resource.setrlimit(resource.RLIMIT_AS, ...)` defaulting to **512 MB** (`max_memory_mb=512`).
+- **Timeout Watchdog:** Supervises child `stdout` in a non-blocking `select.select` loop and terminates the process if execution exceeds **30 seconds** (`max_execution_time_seconds=30`).
 
-* **Import Allowlist:** Code is parsed via `ast.parse` prior to execution.
-* **Restricted Builtins:** Dangerous built-in primitives (`eval`, `exec`, `__import__`) are removed from the child namespace to prevent runtime privilege escalation.
-* **Filesystem Isolation:** `builtins.open` is overridden with `safe_open()`. Paths are normalized to absolute canonical representations
-* **Memory:** Bound using POSIX `resource.setrlimit(resource.RLIMIT_AS, ...)` configured by default to 512 MB.
-* **Timeout:** Code execution is supervised by a `select.select` non-blocking loop on process pipes. Exceeding `max_execution_time_seconds` triggers immediate process termination.
+*Note: `resource.setrlimit` and `select.select` on subprocess pipes target POSIX environments (Linux/macOS).*
 
+## Custom MCP Client & Tool Servers
 
-## Tool Implementation Details
+`MCPClient` (`src/sandbox.py`) implements JSON-RPC 2.0 (`protocolVersion: "2025-03-26"`) from scratch over both **`stdio`** (`--mcp-stdio`) and **Streamable HTTP / SSE** (`--mcp-server`, handling `mcp-session-id` headers and `data:` SSE frames).
 
-All tools are implemented as external Model Context Protocol (MCP) servers and exposed to the sandbox as callable Python functions.
+### MBPP Server (`mcp_tools_mbpp.py` — 1 Tool)
 
-### MBPP Tools (`mcp_tools_mbpp.py`)
+- `run_tests(code: str, test_list: list) -> dict`: Runs the candidate function and assertion suite in an isolated Python subprocess (10s timeout) and returns pass/fail status with captured stdout/stderr.
 
-* `run_tests(code: str, test_list: list) -> dict`: Evaluates candidate algorithmic solutions against assertion lists inside an isolated subprocess, returning execution status and tracebacks.
+### SWE-bench Server (`mcp_tools_swebench.py` — 9 Docker-Bridged Tools)
 
-### SWE-bench Tools (`mcp_tools_swebench.py`)
+Bridges calls into the running SWE-bench container via `docker exec -w <workdir> <CONTAINER_ID>` (60s per-command timeout, or local `TESTBED_PATH` when running outside Docker):
 
-Tools bridge directly into the running Docker testbed using `docker exec` (or localized repository paths via `TESTBED_PATH`):
+- **File Operations:**
+  - `read_file(filepath, start_line=1, end_line=200)`: Reads numbered line slices (output capped at 3,000 chars).
+  - `edit_file(filepath, old_str, new_str)`: Performs exact first-occurrence substring replacement via `sys.argv`.
+  - `list_files(directory=".", pattern="*")`: Recursively globs files (capped at 200 entries / 3,000 chars).
+- **Code Search:**
+  - `search_code(pattern, file_pattern="*.py")`: Runs `git grep -n` across the repository.
+  - `search_function_or_class_definition_in_code(name)`: Locates `def`/`class` definitions via `git grep -n -E`.
+  - `find_references(name, filepath="", line=0)`: Searches symbol occurrences across the repository via `git grep`.
+- **Execution & Diff:**
+  - `run_command(command, workdir="")`: Executes a shell command (`bash -c`) inside the container.
+  - `run_tests()`: Executes `eval.sh` (`/testbed/eval.sh` or `/eval.sh`), falling back to `pytest`.
+  - `get_patch()`: Returns `git -c core.fileMode=false diff`.
 
-* **File System Operations:**
-* `read_file(filepath, start_line, end_line)`: Reads specified line intervals formatted with numbered lines.
-* `edit_file(filepath, old_str, new_str)`: Performs exact substring replacements.
-* `list_files(directory, pattern)`: Recursively lists matching files up to a configured threshold.
+## Pilot Benchmark Results (`N = 3` SWE-bench Verified Tasks)
 
-* **Code Search Tools:**
-* `search_code(pattern, file_pattern)`: Performs grep searches across the repository.
-* `search_function_or_class_definition_in_code(name)`: Locates class and function definitions using AST-like regular expressions.
-* `find_references(name, filepath, line)`: Finds all symbol usages across the codebase.
+A small reproducible pilot evaluation (**15 runs total**: **5 models** across **2 providers** on **3 SWE-bench Verified tasks** — `pydata__xarray-4629`, `scikit-learn__scikit-learn-13439`, and `django__django-11066`) is documented in [`BENCHMARK_REPORT.md`](BENCHMARK_REPORT.md), along with latency measurements, exploration/submission-discipline metrics, and a prompt-ablation study on negative constraint priming.
 
-* **Execution & Patch Tools:**
-* `run_command(command, workdir)`: Executes shell commands in the target directory, returning exit code, stdout, and stderr.
-* `run_tests()`: Executes the repository evaluation script (`eval.sh`) inside the container.
-* `get_patch()`: Retrieves the current unified git diff (`git -c core.fileMode=false diff`).
-
-
-## Benchmark Results and Analysis
-
-A comprehensive evaluation comparing **5 models** across **2 providers** on **3 SWE-bench Verified tasks** (`pydata__xarray-4629`, `scikit-learn__scikit-learn-13439`, `django__django-11066`) is documented in `BENCHMARK_REPORT.md`.
-
-### Summary Performance
-
-| Model | Provider | Solved Tasks | Avg Iterations | Avg Input Tokens | Avg Output Tokens |
+| Model | Provider | Solved (N=3) | Avg. Solve Iterations | Avg. Input Tokens | Avg. Output Tokens |
 | --- | --- | --- | --- | --- | --- |
 | `qwen/qwen3.8-27b` | Groq | **2 / 3 (66.7%)** | 9.0 | 13,838 | 324 |
 | `nvidia/nemotron-3-nano-omni-30b` | OpenRouter | **2 / 3 (66.7%)** | 7.0 | 28,840 | 10,845 |
 | `poolside/laguna-s-2.1` | OpenRouter | **2 / 3 (66.7%)** | 8.0 | 22,770 | 1,306 |
 | `dots-studio/dots-3-note-preview` | OpenRouter | **1 / 3 (33.3%)** | 7.0 | 27,220 | 1,697 |
-| `nvidia/nemotron-3-ultra-550b` | OpenRouter | **0 / 3 (0.0%)** | 30.0 (Exhausted) | 60,456 | 2,537 |
+| `nvidia/nemotron-3-ultra-550b` | OpenRouter | **0 / 3 (0.0%)** | — (30.0 cap) | 60,456 | 2,537 |
+
+*Because this pilot covers `N = 3` tasks, results illustrate qualitative failure modes (reasoning token overhead, XML format bleed, and submission-loop exhaustion) rather than statistically generalizable leaderboard rankings.*
+
+## Getting Started
+
+### Prerequisites
+
+- Python `>= 3.10` and [`uv`](https://docs.astral.sh/uv/)
+- POSIX OS (Linux/macOS) for `resource.setrlimit` and `select.select` subprocess pipe monitoring
+- Docker (required for SWE-bench Verified runs)
+
+### Installation
+
+```bash
+uv sync
+# or
+make install
+```
+
+### Environment Configuration
+
+Copy `.env.example` to `.env` and add API credentials for the provider you plan to use:
+
+```env
+GROQ_API_KEY=your_groq_api_key
+OPENROUTER_API_KEY=your_openrouter_api_key
+```
+
+### Running the Framework
+
+#### 1. Standalone Interactive Sandbox REPL
+
+```bash
+# Default sandbox configuration
+uv run sandbox
+
+# With a local stdio MCP server (optional JSON config matching SandboxConfig fields)
+uv run sandbox --mcp-stdio "python mcp_tools_swebench.py"
+
+# With an HTTP/SSE MCP server
+uv run sandbox --mcp-server "http://localhost:8000/mcp"
+```
+
+#### 2. MBPP Agent
+
+```bash
+uv run python -m agent_mbpp \
+  --task-file cache/mbpp_task_example.json \
+  --output cache/mbpp_solution.json \
+  --model-name "qwen/qwen3.8-27b" \
+  --provider-url "https://api.groq.com/openai/v1"
+```
+
+#### 3. SWE-bench Verified Agent
+
+```bash
+uv run python -m agent_swebench \
+  --task-file benchmark/task_1.json \
+  --output cache/swebench_solution.json \
+  --model-name "qwen/qwen3.8-27b" \
+  --provider-url "https://api.groq.com/openai/v1"
+```
+
+#### 4. Linting
+
+```bash
+make lint
+```
+
+## Resources
+
+- **SWE-bench:** https://www.swebench.com/
+- **Model Context Protocol (MCP):** https://modelcontextprotocol.io/
+
+### AI Usage
+
+AI tools were used as an assistant during development for drafting regex fallback extraction patterns, iterating on system prompts, drafting Docker shell commands for MCP tools, and drafting documentation.
