@@ -36,7 +36,7 @@ def cleanup_container() -> None:
         container_to_cleanup = None
 
 
-def signal_handler() -> None:
+def signal_handler(signum: int, frame: object) -> None:
     cleanup_container()
     sys.exit(1)
 

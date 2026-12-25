@@ -158,11 +158,11 @@ def sandbox(code_input: str, config: SandboxConfig, mcp_client: MCPClient) -> st
         desc = tool.get('description', '')
         manual_lines.append(f"- {name}: {desc}")
         tool_injections += f"""
-def {name}(**kwargs):
+def {name}(_dumps=json.dumps, _loads=json.loads, _readline=sys.stdin.readline, **kwargs):
     request = {{"name": "{name}", "args": kwargs}}
-    print(f"<MCP_CALL>:{{json.dumps(request)}}", flush=True)
-    response = sys.stdin.readline()
-    res = json.loads(response).get("result")
+    print(f"<MCP_CALL>:{{_dumps(request)}}", flush=True)
+    response = _readline()
+    res = _loads(response).get("result")
     return res
 """
     sandbox_manual_str = "\n".join(manual_lines)
@@ -177,43 +177,60 @@ tools_manual = sandbox_manual
 def get_manual():
     return sandbox_manual
 {tool_injections}
-_orig_open = builtins.open
-_orig_import = builtins.__import__
-del builtins.eval
-del builtins.exec
-def safe_import(name, *args, **kwargs):
-    auth_list = {config.authorized_imports}
-    prefix_allowed = False
-    for auth in auth_list:
-        if auth.endswith(".*"):
-            p = auth[:-2]
-            if name == p or name.startswith(p + "."):
+def _install_sandbox():
+    _orig_open = builtins.open
+    _orig_import = builtins.__import__
+    _abspath = os.path.abspath
+    _commonpath = os.path.commonpath
+    _allowed_dirs = [_abspath(a) for a in {config.allowed_directories}]
+    _auth_list = {config.authorized_imports}
+    del builtins.eval
+    del builtins.exec
+
+    def safe_import(name, *args, **kwargs):
+        prefix_allowed = False
+        for auth in _auth_list:
+            if auth.endswith(".*"):
+                p = auth[:-2]
+                if name == p or name.startswith(p + "."):
+                    prefix_allowed = True
+                    break
+            elif name == auth:
                 prefix_allowed = True
                 break
-        elif name == auth:
-            prefix_allowed = True
-            break
-    if not prefix_allowed:
-        raise ImportError(f"Import of '{{name}}' is blocked by sandbox")
-    return _orig_import(name, *args, **kwargs)
-builtins.__import__ = safe_import
-try:
-    MB = 1024 * 1024
-    resource.setrlimit(resource.RLIMIT_AS, ({config.max_memory_mb} * MB, {config.max_memory_mb} * MB))
-except Exception:
-    pass
-def safe_open(file, mode='r', *args, **kwargs):
-    abs_path = os.path.abspath(file)
-    allowed = {config.allowed_directories}
-    if not any(abs_path.startswith(os.path.abspath(a)) for a in allowed):
-        raise PermissionError(f"Access to '{{file}}' is denied.")
-    return _orig_open(file, mode, *args, **kwargs)
-builtins.open = safe_open
+        if not prefix_allowed:
+            raise ImportError(f"Import of '{{name}}' is blocked by sandbox")
+        return _orig_import(name, *args, **kwargs)
+
+    def safe_open(file, mode='r', *args, **kwargs):
+        abs_path = _abspath(file)
+        allowed = False
+        for d in _allowed_dirs:
+            try:
+                if _commonpath([abs_path, d]) == d:
+                    allowed = True
+                    break
+            except ValueError:
+                continue
+        if not allowed:
+            raise PermissionError(f"Access to '{{file}}' is denied.")
+        return _orig_open(file, mode, *args, **kwargs)
+
+    builtins.__import__ = safe_import
+    builtins.open = safe_open
+    try:
+        MB = 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, ({config.max_memory_mb} * MB, {config.max_memory_mb} * MB))
+    except Exception:
+        pass
+_install_sandbox()
+del _install_sandbox
 def final_answer(*args, **kwargs):
     answer = args[0] if args else (next(iter(kwargs.values())) if kwargs else "")
     print("<Answer>" + str(answer) + "</Answer>", flush=True)
     return answer
 del os
+del sys
 del resource
 del builtins
 """
@@ -255,6 +272,8 @@ del builtins
             else:
                 if process.poll() is not None:
                     break
+        if buffer:
+            result_output += buffer.decode('utf-8', errors='replace') + "\n"
         process.terminate()
         stderr_bytes = process.stderr.read() if process.stderr else b""
         if stderr_bytes:

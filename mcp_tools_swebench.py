@@ -36,22 +36,23 @@ def run_in_container(command: list, workdir: str = ""):
 
 def read_file(filepath: str, start_line: int, end_line: int) -> str:
     target_path = get_path(filepath)
-    command = [
-        "python", "-c",
-        f"""
+    script = """
 import sys
+path = sys.argv[1]
+start_line = int(sys.argv[2])
+end_line = int(sys.argv[3])
 try:
-    with open('{target_path}', 'r', encoding='utf-8', errors='ignore') as file:
+    with open(path, 'r', encoding='utf-8', errors='ignore') as file:
         lines = file.readlines()
-    start = max(0, {start_line} - 1)
-    end = min(len(lines), {end_line})
+    start = max(0, start_line - 1)
+    end = min(len(lines), end_line)
     for i in range(start, end):
-        sys.stdout.write(f"{{i + 1}}: {{lines[i]}}")
+        sys.stdout.write(f"{i + 1}: {lines[i]}")
 except Exception as e:
     sys.stderr.write(str(e))
     sys.exit(1)
 """
-    ]
+    command = ["python", "-c", script, target_path, str(start_line), str(end_line)]
     try:
         result = run_in_container(command)
         if result.returncode == 0:
@@ -78,7 +79,7 @@ try:
     content = content.replace(old_str, new_str, 1)
     with open(path, 'w', encoding='utf-8') as file:
         file.write(content)
-    sys.stdout.write(f"Replaced {count} occurrences")
+    sys.stdout.write(f"Replaced 1 of {count} occurrence(s)")
 except Exception as e:
     sys.stderr.write(str(e))
     sys.exit(1)
@@ -95,16 +96,16 @@ except Exception as e:
 
 def list_files(directory: str, pattern: str) -> str:
     target_dir = get_path(directory)
-    command = [
-        "python", "-c",
-        f"""
-import glob, os
-pattern = os.path.join('{target_dir}', '**', '{pattern}')
+    script = """
+import glob, os, sys
+target_dir = sys.argv[1]
+glob_pattern = sys.argv[2]
+pattern = os.path.join(target_dir, '**', glob_pattern)
 files = glob.glob(pattern, recursive=True)
 files = [file for file in files if os.path.isfile(file)]
 print('\\n'.join(files[:200]))
 """
-    ]
+    command = ["python", "-c", script, target_dir, pattern]
     try:
         result = run_in_container(command)
         if result.returncode == 0:
@@ -207,7 +208,7 @@ def mcp_swe():
                     "id": request_id,
                     "result": {
                         "tools": [
-                            {"name": "read_file", "description": "read_file(filepath: str, start_line: int=1, end_line: int=100) -> str"},
+                            {"name": "read_file", "description": "read_file(filepath: str, start_line: int=1, end_line: int=200) -> str"},
                             {"name": "edit_file", "description": "edit_file(filepath: str, old_str: str, new_str: str) -> str"},
                             {"name": "list_files", "description": "list_files(directory: str='.', pattern: str) -> str"},
                             {"name": "search_code", "description": "search_code(pattern: str, file_pattern: str) -> str"},

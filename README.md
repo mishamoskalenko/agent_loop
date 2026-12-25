@@ -58,7 +58,7 @@ Two evaluation workflows are implemented:
 
 The core loop in `src/agent.py` manages each turn as follows:
 
-1. **Tool Discovery & Prompt Construction:** `MCPClient.list_tools()` queries the connected MCP server (`initialize` → `notifications/initialized` → `tools/list`) so tool signatures are injected into the system prompt and exposed as callable Python functions inside the sandbox.
+1. **Tool Discovery & Prompt Construction:** `MCPClient.list_tools()` queries the connected MCP server (`initialize` → `notifications/initialized` → `tools/list`) so tool wrappers are dynamically exposed as callable Python functions inside the sandbox (`agent_swebench.py` also injects those discovered tool signatures into its system prompt, while `agent_mbpp.py` uses a focused single-tool prompt).
 2. **Generation & Retry Handling (`src/llm.py`):** `LLMClient` calls Groq or OpenRouter via the OpenAI-compatible API with automatic retries and backoff on HTTP `429` rate limits (`max_retries=3`).
 3. **Multi-Format Code Extraction (`src/extraction.py`):** Extracts ```` ```python ``` ```` blocks first, falling back sequentially to `<tool_call>python`, JSON `<tool_call>`, ReAct `Action`/`Action Input`, and XML `<invoke><parameter>` payloads translated into Python calls.
 4. **Sandboxed Execution & Tool IPC (`src/sandbox.py`):** Runs extracted code in a fresh child subprocess. Generated tool wrapper functions emit `<MCP_CALL>:{...}` markers on `stdout`; the parent `select.select` loop intercepts each call, forwards it via `MCPClient.call_tool()`, and returns the JSON result on child `stdin`.
@@ -71,7 +71,7 @@ Untrusted LLM-generated Python is executed in a constrained per-turn child proce
 
 - **Per-Turn Subprocess Boundary:** Each turn launches a fresh `subprocess.Popen([sys.executable, "-u", "-c", ...])` process rather than running `exec()` in the host interpreter.
 - **Runtime Import Allowlist (`safe_import`):** Replaces `builtins.__import__` with a runtime allowlist hook permitting only **20 entries** defined in `SandboxConfig.authorized_imports` (`math`, `math.*`, `collections`, `collections.*`, `itertools`, `re`, `json`, `typing`, `typing.*`, `functools`, `operator`, `heapq`, `bisect`, `copy`, `string`, `random`, `datetime`, `datetime.*`, `array`, `cmath`). All other imports (such as `os`, `sys`, `subprocess`, or `socket`) raise `ImportError`.
-- **Restricted Builtins & Namespace Stripping:** Removes `eval` and `exec` from `builtins`, overrides `builtins.open`, and deletes `os`, `resource`, and `builtins` from the child global namespace before running model code so repository interactions go through explicit MCP tool calls rather than direct host filesystem calls.
+- **Restricted Builtins & Namespace Stripping:** Removes `eval` and `exec` from `builtins`, overrides `builtins.open` with directory-scoped `safe_open`, binds original hooks inside function closures rather than child globals, and deletes `os`, `sys`, `resource`, and `builtins` from the child global namespace before running model code so repository interactions go through explicit MCP tool calls rather than direct host filesystem calls.
 - **Memory Cap:** Enforces a virtual memory limit via POSIX `resource.setrlimit(resource.RLIMIT_AS, ...)` defaulting to **512 MB** (`max_memory_mb=512`).
 - **Timeout Watchdog:** Supervises child `stdout` in a non-blocking `select.select` loop and terminates the process if execution exceeds **30 seconds** (`max_execution_time_seconds=30`).
 
@@ -114,7 +114,7 @@ A small reproducible pilot evaluation (**15 runs total**: **5 models** across **
 | `dots-studio/dots-3-note-preview` | OpenRouter | **1 / 3 (33.3%)** | 7.0 | 27,220 | 1,697 |
 | `nvidia/nemotron-3-ultra-550b` | OpenRouter | **0 / 3 (0.0%)** | — (30.0 cap) | 60,456 | 2,537 |
 
-*Because this pilot covers `N = 3` tasks, results illustrate qualitative failure modes (reasoning token overhead, XML format bleed, and submission-loop exhaustion) rather than statistically generalizable leaderboard rankings.*
+*Because this pilot covers `N = 3` tasks, results illustrate qualitative failure modes (reasoning token overhead, XML format bleed, and submission-loop exhaustion) rather than statistically generalizable leaderboard rankings. Note: `benchmark/solution_3_poolside-laguna-s-2-1.json` was overwritten by a duplicate of `solution_2` during trace archival (see `BENCHMARK_REPORT.md`); all other 14 distinct task/model JSON traces are archived verbatim.*
 
 ## Getting Started
 

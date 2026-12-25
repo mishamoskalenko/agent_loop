@@ -31,7 +31,7 @@ The following 3 tasks were selected because they represent distinct real-world d
 ## 2. Results
 
 
-| Task ID | Model Identifier | Provider | Pass / Fail | Iterations | Total Input Tokens | Total Output Tokens | Wall-Clock Time |
+| Task ID | Model Identifier | Provider | Pass / Fail | Iterations | Total Input Tokens | Total Output Tokens | Wall-Clock Time (s) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | **xarray-4629** | `qwen/qwen3.8-27b` | Groq | **PASS** | 7 | 11,876 | 160 | 122.90 |
 | **xarray-4629** | `nvidia/nemotron-3-nano-omni-30b` | OpenRouter | **PASS** | 9 | 20,092 | 5,169 | 128.34 |
@@ -59,16 +59,18 @@ The following 3 tasks were selected because they represent distinct real-world d
 | **`dots-studio/dots-3-note-preview`** | **33.3% (1/3)** | 7.0 | 27,220 | 1,697 | Frequent syntax breakdown (`<dots_function_call>`), high latency. |
 | **`nvidia/nemotron-3-ultra-550b`** | **0.0% (0/3)** | — (30.0) | 60,456 | 2,537 | Catastrophic submission discipline: over-explores, loops, never finishes. |
 
+> **Archive Note:** During trace archival, `benchmark/solution_3_poolside-laguna-s-2-1.json` was inadvertently overwritten by a duplicate of `solution_2_poolside-laguna-s-2-1.json` (`sklearn-13439`). The `poolside/laguna-s-2.1` row for `django-11066` above reflects the original run log; the other 14 distinct task/model JSON traces are preserved verbatim in `benchmark/`.
+
 ---
 
 ## 3. Provider Reliability & Operational Metrics
 
-Reliability between API endpoints is as critical as reasoning capabilities. The free endpoints exhibited major differences in latency and error profiles.
+Reliability between API endpoints is as critical as reasoning capabilities. The free endpoints exhibited major differences in unthrottled latency and rate-limit behavior across the archived traces (`src/llm.py` measures `request_time_ms` around `chat.completions.create()`, including any `60 s` sleep on HTTP `429`):
 
-| Provider | Avg. Response Latency | Retries Encountered | Rate Limit Frequency | Availability |
-| --- | --- | --- | --- | --- |
-| **Groq** | **280 ms – 450 ms** | 0 | Low | Extremely fast token streaming. Long step delays occurred solely during internal Docker commands (`pip install`, `testbed`). |
-| **OpenRouter** | **8,500 ms – 65,000 ms** | 1 | Moderate | High queue variance. Models like `poolside/laguna-s` occasionally hung for up to 130s per request during peak load. |
+| Provider | Unthrottled Step Latency | Throttling / Retry Profile (Archived Traces) | Availability Notes |
+| --- | --- | --- | --- |
+| **Groq** | **221 ms – 452 ms** *(11 unthrottled steps across 3 tasks)* | **Free-tier HTTP `429` spikes (`60.3 s – 120.5 s` in `request_time_ms`)** on 5 steps; `sklearn-13439` aborted on step 6 after hitting `max_retries=3` (`362.7 s` wall clock). | Sub-second raw token generation when unthrottled, but tight free-tier TPM/RPM limits triggered 60 s retry sleeps on longer runs. *(Note: archived JSONs logged `retries: 0` because an earlier `src/llm.py` omitted `"retries"` from its return dict; fixed in code.)* |
+| **OpenRouter** | **420 ms – 134,066 ms** *(median `~5.3 s` across 214 steps)* | High queue variance on `:free` endpoints with intermittent retries and stalls up to `134 s` on single requests. | No strict per-minute abort on these runs, but substantially higher and less predictable tail latency than unthrottled Groq. |
 
 ---
 
@@ -145,7 +147,7 @@ I conducted an ablation study evaluating the impact of system prompt constraints
 ### Recommended Production Model: `qwen/qwen3.8-27b`
 
 * **Selection Rationale**:
-* Highest execution speed (sub-second LLM response latency).
-* Strict syntax compliance: consistently outputs clean ````python` blocks with 0% XML format bleed.
+* Highest raw execution speed (221–452 ms unthrottled LLM response latency, though free-tier RPM/TPM limits require rate-limit handling on longer runs).
+* Strict syntax compliance: consistently outputs clean `python` code blocks with 0% XML format bleed.
 * Token efficiency: solved `xarray-4629` in only 160 output tokens and `django-11066` in 676 output tokens (vs 5,000+ for reasoning models).
 * Well within the cumulative 300,000 input / 10,000 output token limits.

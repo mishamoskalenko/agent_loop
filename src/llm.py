@@ -11,11 +11,14 @@ class LLMClient:
     def __init__(self, model_name: str, provider_url: str):
         self.model_name = model_name
         self.provider_url = provider_url
+        keys_string = ""
         if "groq" in provider_url.lower():
             keys_string = os.getenv("GROQ_API_KEY", "")
         elif "openrouter" in provider_url.lower():
             keys_string = os.getenv("OPENROUTER_API_KEY", "")
         self.api_keys = [key.strip() for key in keys_string.split(",") if key.strip()]
+        if not self.api_keys:
+            raise ValueError(f"No API key configured for provider URL: {provider_url}")
         self.key_index = 0
         self.client = openai.OpenAI(
             base_url=self.provider_url,
@@ -49,20 +52,24 @@ class LLMClient:
                     "input_tokens": input_tokens,
                     "output_tokens": output_tokens,
                     "request_time_ms": request_time_ms,
+                    "retries": retries,
                     "error": None
                 }
             except openai.RateLimitError:
                 retries += 1
-                self.rotate_key()
-                time.sleep(60)
+                if retries <= max_retries:
+                    self.rotate_key()
+                    time.sleep(60)
             except Exception as e:
                 retries += 1
-                time.sleep(5)
                 print(e)
+                if retries <= max_retries:
+                    time.sleep(5)
         return {
             "content": "",
             "input_tokens": 0,
             "output_tokens": 0,
-            "request_time_ms": 0,
+            "request_time_ms": (time.time() - start_time) * 1000,
+            "retries": max_retries,
             "error": "Max retries"
         }

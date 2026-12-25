@@ -6,10 +6,8 @@ dependencies = [
   "flake8",
   "mypy",
   "requests",
-  "groq",
   "dotenv",
-  "openai",
-  "mcp<2"
+  "openai"
 ]
 requires-python = ">=3.10"
 authors = [
