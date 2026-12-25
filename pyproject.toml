@@ -6,7 +6,7 @@ dependencies = [
   "flake8",
   "mypy",
   "requests",
-  "dotenv",
+  "python-dotenv",
   "openai"
 ]
 requires-python = ">=3.10"

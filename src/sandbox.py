@@ -158,12 +158,16 @@ def sandbox(code_input: str, config: SandboxConfig, mcp_client: MCPClient) -> st
         desc = tool.get('description', '')
         manual_lines.append(f"- {name}: {desc}")
         tool_injections += f"""
-def {name}(_dumps=json.dumps, _loads=json.loads, _readline=sys.stdin.readline, **kwargs):
-    request = {{"name": "{name}", "args": kwargs}}
-    print(f"<MCP_CALL>:{{_dumps(request)}}", flush=True)
-    response = _readline()
-    res = _loads(response).get("result")
-    return res
+def _make_mcp_{name}(_dumps=json.dumps, _loads=json.loads, _readline=sys.stdin.readline):
+    def {name}(**kwargs):
+        request = {{"name": "{name}", "args": kwargs}}
+        print(f"<MCP_CALL>:{{_dumps(request)}}", flush=True)
+        response = _readline()
+        res = _loads(response).get("result")
+        return res
+    return {name}
+{name} = _make_mcp_{name}()
+del _make_mcp_{name}
 """
     sandbox_manual_str = "\n".join(manual_lines)
     injection = f"""

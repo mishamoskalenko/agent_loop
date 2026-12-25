@@ -84,7 +84,7 @@ def agent_swebench() -> None:
             "4. ALWAYS print tool calls (e.g. `print(read_file(...))` or `res = search_code(...); print(res)`), otherwise the observation will be completely empty.\n"
             "5. Do NOT create custom test scripts or write inline files via bash (avoid `cat << EOF`, `printf`, or nested quotes in `run_command`).\n"
             "6. Once the fix is applied with `edit_file`, check the diff with `p = get_patch()`. If tests pass OR if test dependencies are missing, do not waste iterations: verify the diff and call `final_answer(p)` immediately.\n"
-            "7. ACTION OVER ANALYSIS: If you understand the bug, call `edit_file` immediately. Do NOT read the same file more than twice without making an edit."
+            "7. ACTION OVER ANALYSIS: If you understand the bug, call `edit_file` immediately. Do NOT read the same file more than twice without making an edit.\n"
             "8. SUBMISSION OVER TESTING: Once `get_patch()` shows the desired fix: if `run_tests()` succeeds OR if tests fail due to missing environment/command not found, DO NOT explore further. Call `final_answer(p)` IMMEDIATELY."
         )
         user_prompt = (

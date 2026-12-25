@@ -69,7 +69,7 @@ def mcp_mbpp():
                 response = {
                     "jsonrpc": "2.0",
                     "id": request_id,
-                    "result": json.dumps(test_result)
+                    "result": test_result
                 }
                 print(json.dumps(response), flush=True)
         except Exception as e:

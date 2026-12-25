@@ -19,11 +19,13 @@ def agent(model_name: str, system_prompt: str, user_prompt: str, provider_url: s
     ]
     total_in_tokens = 0
     total_out_tokens = 0
+    total_requests = 0
     start_time_global = time.time()
     for step in range(1, iteration + 1):
         if len(messages) > 6:
             messages = messages[:2] + messages[-4:]
         response = client.generate(messages, max_tokens)
+        total_requests += 1 + response.get("retries", 0)
         if response.get("error"):
             print(f"{response['error']}")
             break
@@ -61,8 +63,8 @@ def agent(model_name: str, system_prompt: str, user_prompt: str, provider_url: s
                 benchmark=benchmark,
                 success=True,
                 solution=answer_value,
-                iterations=step,
-                total_requests=step,
+                iterations=len(step_metrics),
+                total_requests=total_requests,
                 total_input_tokens=total_in_tokens,
                 total_output_tokens=total_out_tokens,
                 total_time_seconds=time.time() - start_time_global,
@@ -75,8 +77,8 @@ def agent(model_name: str, system_prompt: str, user_prompt: str, provider_url: s
         benchmark=benchmark,
         success=False,
         solution="",
-        iterations=step,
-        total_requests=step,
+        iterations=len(step_metrics),
+        total_requests=total_requests,
         total_input_tokens=total_in_tokens,
         total_output_tokens=total_out_tokens,
         total_time_seconds=time.time() - start_time_global,
