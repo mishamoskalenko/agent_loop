@@ -24,10 +24,7 @@ class StepMetrics(BaseModel):
 
 
 class SolutionOutput(BaseModel):
-    """Output from student solution, required format for evaluation.
-    This is the JSON structure your agent must produce and write to solution.json.
-    The moulinette validates this against task correctness and metrics limits.
-    """
+    """Structured output produced by an agent run and serialized to solution JSON."""
     task_id: str = Field(..., description="Task identifier (MBPP task_id as string, or SWE-bench instance_id)")
     benchmark: str = Field(..., description="Benchmark type: 'mbpp' or 'swebench'")
     success: bool = Field(..., description="Whether the agent believes it solved the task")
@@ -44,9 +41,9 @@ class SolutionOutput(BaseModel):
 
 
 class SandboxConfig(BaseModel):
-    """Sandbox configuration for student solutions.
-    Uses allowlist approach: only imports in authorized_imports are allowed.
-    Everything else is blocked by default.
+    """Execution sandbox configuration.
+    Uses an allowlist approach: only imports in authorized_imports are permitted;
+    everything else is blocked by default.
     """
     authorized_imports: List[str] = Field(default_factory=lambda: [
         "math", "math.*",
@@ -76,10 +73,7 @@ class MBPPTaskInput(BaseModel):
 
 
 class SWEBenchTaskInput(BaseModel):
-    """Input for a SWE-bench task, provided by the moulinette.
-    Your agent receives this and must produce a git patch that fixes the
-    issue.
-    """
+    """Input schema for a SWE-bench Verified task."""
     instance_id: str = Field(..., description="SWE-bench instance identifier (e.g., 'sympy__sympy-23534')")
     problem_statement: str = Field(..., description="The GitHub issue description, what needs to be fixed")
     docker_image: str = Field(..., description="Full Docker image name to pull (e.g., 'swebench/sweb.eval.x86_64.sympy_1776_sympy-23534: latest')")

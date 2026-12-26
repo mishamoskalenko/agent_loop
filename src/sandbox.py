@@ -5,11 +5,12 @@ import json
 import select
 import time
 import argparse
+from typing import Any, Dict, List, Optional, Union
 import requests
 from src.validation import SandboxConfig
 
 
-def check_import(module_name: str, authorized_imports: list) -> bool:
+def check_import(module_name: str, authorized_imports: List[str]) -> bool:
     for auth in authorized_imports:
         if auth.endswith(".*"):
             prefix = auth[:-2]
@@ -21,18 +22,28 @@ def check_import(module_name: str, authorized_imports: list) -> bool:
 
 
 class MCPClient:
-    def __init__(self, command: str = None, url: str = None) -> None:
+    def __init__(
+        self,
+        command: Optional[Union[str, List[str]]] = None,
+        url: Optional[str] = None,
+        env: Optional[Dict[str, str]] = None,
+    ) -> None:
         self.command = command
         self.url = url
         self.request_id = 1
-        self.process = None
-        self.session_id = None
+        self.process: Optional[subprocess.Popen[str]] = None
+        self.session_id: Optional[str] = None
         if command:
             self.process = subprocess.Popen(
-                command, shell=True,
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+                command,
+                shell=isinstance(command, str),
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
             )
-            init_request = {
+            init_request: Dict[str, Any] = {
                 "jsonrpc": "2.0",
                 "id": self.request_id,
                 "method": "initialize",
@@ -47,47 +58,83 @@ class MCPClient:
             }
             self.request_id += 1
             try:
-                self.process.stdin.write(json.dumps(init_request) + "\n")
-                self.process.stdin.flush()
-                self.process.stdout.readline()
-                self.process.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
-                self.process.stdin.flush()
+                if self.process.stdin and self.process.stdout:
+                    self.process.stdin.write(json.dumps(init_request) + "\n")
+                    self.process.stdin.flush()
+                    self.process.stdout.readline()
+                    self.process.stdin.write(
+                        json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"
+                    )
+                    self.process.stdin.flush()
             except Exception:
                 pass
         elif url:
             headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-            init_request = {
+            http_init_request: Dict[str, Any] = {
                 "jsonrpc": "2.0",
                 "id": self.request_id,
                 "method": "initialize",
                 "params": {
-                            "protocolVersion": "2025-03-26",
-                            "capabilities": {},
-                            "clientInfo": {
-                               "name": "agent",
-                               "version": "1.0"
-                            }
-                        }
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {
+                        "name": "agent",
+                        "version": "1.0"
+                    }
                 }
+            }
             self.request_id += 1
             try:
-                res = requests.post(self.url, json=init_request, headers=headers, timeout=5)
+                res = requests.post(url, json=http_init_request, headers=headers, timeout=5)
                 self.session_id = res.headers.get("mcp-session-id")
                 if self.session_id:
                     headers["mcp-session-id"] = self.session_id
-                requests.post(self.url, json={"jsonrpc": "2.0", "method": "notifications/initialized"}, headers=headers, timeout=5)
+                requests.post(
+                    url,
+                    json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+                    headers=headers,
+                    timeout=5,
+                )
             except Exception:
                 pass
 
-    def list_tools(self) -> list:
-        request = {"jsonrpc": "2.0", "id": self.request_id, "method": "tools/list"}
+    def close(self) -> None:
+        if self.process is not None:
+            proc = self.process
+            self.process = None
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3)
+
+    def __enter__(self) -> "MCPClient":
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        self.close()
+
+    def list_tools(self) -> List[Dict[str, Any]]:
+        request: Dict[str, Any] = {"jsonrpc": "2.0", "id": self.request_id, "method": "tools/list"}
         self.request_id += 1
-        if self.process:
+        if self.process and self.process.stdin and self.process.stdout:
             try:
                 self.process.stdin.write(json.dumps(request) + "\n")
                 self.process.stdin.flush()
                 line = self.process.stdout.readline()
-                return json.loads(line).get("result", {}).get("tools", []) if line else []
+                tools: List[Dict[str, Any]] = json.loads(line).get("result", {}).get("tools", []) if line else []
+                return tools
             except Exception:
                 return []
         if self.url:
@@ -101,20 +148,21 @@ class MCPClient:
                     if line.startswith("data:"):
                         text = line[5:].strip()
                         break
-                return json.loads(text).get("result", {}).get("tools", [])
+                http_tools: List[Dict[str, Any]] = json.loads(text).get("result", {}).get("tools", [])
+                return http_tools
             except Exception:
                 return []
         return []
 
-    def call_tool(self, name: str, args: dict) -> any:
-        request = {
+    def call_tool(self, name: str, args: Dict[str, Any]) -> Any:
+        request: Dict[str, Any] = {
             "jsonrpc": "2.0",
             "id": self.request_id,
             "method": "tools/call",
             "params": {"name": name, "arguments": args}
         }
         self.request_id += 1
-        if self.process:
+        if self.process and self.process.stdin and self.process.stdout:
             try:
                 self.process.stdin.write(json.dumps(request) + "\n")
                 self.process.stdin.flush()
@@ -149,7 +197,7 @@ class MCPClient:
         return {"error": "No transport"}
 
 
-def sandbox(code_input: str, config: SandboxConfig, mcp_client: MCPClient) -> str:
+def sandbox(code_input: str, config: SandboxConfig, mcp_client: Optional[MCPClient]) -> str:
     tools = mcp_client.list_tools() if mcp_client else []
     tool_injections = ""
     manual_lines = []
@@ -182,29 +230,57 @@ def get_manual():
     return sandbox_manual
 {tool_injections}
 def _install_sandbox():
-    _orig_open = builtins.open
-    _orig_import = builtins.__import__
+    _builtins = builtins
+    _orig_open = _builtins.open
+    _orig_import = _builtins.__import__
+    _orig_exec = _builtins.exec
     _abspath = os.path.abspath
     _commonpath = os.path.commonpath
+    _getframe = sys._getframe
+    _stdlib_dir = _abspath(os.path.dirname(os.__file__))
     _allowed_dirs = [_abspath(a) for a in {config.allowed_directories}]
     _auth_list = {config.authorized_imports}
-    del builtins.eval
-    del builtins.exec
+    _stdlib_helpers = set()
+    if any(a == "datetime" or a.startswith("datetime.") for a in _auth_list):
+        _stdlib_helpers.add("_strptime")
+    _import_depth = [0]
+    del _builtins.eval
+    del _builtins.exec
+
+    def _called_from_stdlib():
+        try:
+            caller = _getframe(2)
+            filename = caller.f_code.co_filename
+            if not filename or filename.startswith("<"):
+                return False
+            return _commonpath([_abspath(filename), _stdlib_dir]) == _stdlib_dir
+        except Exception:
+            return False
 
     def safe_import(name, *args, **kwargs):
-        prefix_allowed = False
-        for auth in _auth_list:
-            if auth.endswith(".*"):
-                p = auth[:-2]
-                if name == p or name.startswith(p + "."):
-                    prefix_allowed = True
+        if _import_depth[0] > 0:
+            return _orig_import(name, *args, **kwargs)
+        allowed = _called_from_stdlib() or name in _stdlib_helpers
+        if not allowed:
+            for auth in _auth_list:
+                if auth.endswith(".*"):
+                    p = auth[:-2]
+                    if name == p or name.startswith(p + "."):
+                        allowed = True
+                        break
+                elif name == auth:
+                    allowed = True
                     break
-            elif name == auth:
-                prefix_allowed = True
-                break
-        if not prefix_allowed:
+        if not allowed:
             raise ImportError(f"Import of '{{name}}' is blocked by sandbox")
-        return _orig_import(name, *args, **kwargs)
+        _import_depth[0] += 1
+        _builtins.exec = _orig_exec
+        try:
+            return _orig_import(name, *args, **kwargs)
+        finally:
+            _import_depth[0] -= 1
+            if _import_depth[0] == 0 and hasattr(_builtins, "exec"):
+                del _builtins.exec
 
     def safe_open(file, mode='r', *args, **kwargs):
         abs_path = _abspath(file)
@@ -238,6 +314,7 @@ del sys
 del resource
 del builtins
 """
+    process: Optional[subprocess.Popen[bytes]] = None
     try:
         code = injection + "\n" + code_input
         process = subprocess.Popen(
@@ -246,6 +323,8 @@ del builtins
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE
         )
+        assert process.stdout is not None and process.stdin is not None
+        stdout_fd = process.stdout.fileno()
         result_output = ""
         buffer = b""
         start_time = time.time()
@@ -254,9 +333,9 @@ del builtins
                 process.terminate()
                 result_output += "\nTimeoutError: Execution exceeded."
                 break
-            ready, _, _ = select.select([process.stdout.fileno()], [], [], 0.05)
+            ready, _, _ = select.select([stdout_fd], [], [], 0.05)
             if ready:
-                chunk = os.read(process.stdout.fileno(), 4096)
+                chunk = os.read(stdout_fd, 4096)
                 if not chunk:
                     if process.poll() is not None:
                         break
@@ -267,7 +346,9 @@ del builtins
                     if line.startswith("<MCP_CALL>:"):
                         if mcp_client:
                             call_data = json.loads(line[len("<MCP_CALL>:"):])
+                            tool_start = time.time()
                             tool_res = mcp_client.call_tool(call_data["name"], call_data["args"])
+                            start_time += time.time() - tool_start
                             resp = json.dumps({"result": tool_res}) + "\n"
                             process.stdin.write(resp.encode('utf-8'))
                             process.stdin.flush()
@@ -278,18 +359,36 @@ del builtins
                     break
         if buffer:
             result_output += buffer.decode('utf-8', errors='replace') + "\n"
-        process.terminate()
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=2)
         stderr_bytes = process.stderr.read() if process.stderr else b""
         if stderr_bytes:
             result_output += "\n" + stderr_bytes.decode('utf-8', errors='replace')
         return result_output
     except Exception as e:
-        if 'process' in locals():
+        if process is not None and process.poll() is None:
             process.terminate()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
         return f"Error: {e}"
+    finally:
+        if process is not None:
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
 
 
-def repl_sandbox(config: SandboxConfig, client=None) -> None:
+def repl_sandbox(config: SandboxConfig, client: Optional[MCPClient] = None) -> None:
     if not sys.stdin.isatty():
         code = sys.stdin.read()
         if code.strip():
@@ -323,12 +422,16 @@ def main() -> None:
             print(e)
     else:
         config = SandboxConfig()
-    client = None
+    client: Optional[MCPClient] = None
     if args.mcp_stdio:
         client = MCPClient(command=args.mcp_stdio)
     elif args.mcp_server:
         client = MCPClient(url=args.mcp_server)
-    repl_sandbox(config, client)
+    try:
+        repl_sandbox(config, client)
+    finally:
+        if client is not None:
+            client.close()
 
 
 if __name__ == "__main__":

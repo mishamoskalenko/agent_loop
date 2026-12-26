@@ -22,7 +22,7 @@ def run_tests(code: str, test_list: list) -> dict:
         return {"success": False, "output": f"Error executing tests: {str(e)}"}
 
 
-def mcp_mbpp():
+def mcp_mbpp() -> None:
     for line in sys.stdin:
         line = line.strip()
         if not line:

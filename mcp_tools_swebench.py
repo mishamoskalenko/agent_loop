@@ -2,15 +2,20 @@ import os
 import json
 import sys
 import subprocess
+from typing import List
 
 container_id = os.environ.get("CONTAINER_ID")
 testbed_path = os.environ.get("TESTBED_PATH", "/testbed" if container_id else ".")
 
 
+def _python_bin() -> str:
+    return "python3" if container_id else sys.executable
+
+
 def get_path(filepath: str) -> str:
     if container_id:
         if filepath.startswith("/testbed"):
-            return filepath 
+            return filepath
         else:
             return f"/testbed/{filepath.lstrip('/')}"
     if filepath.rstrip("/") == "/testbed":
@@ -19,7 +24,7 @@ def get_path(filepath: str) -> str:
     return os.path.join(testbed_path, rel)
 
 
-def run_in_container(command: list, workdir: str = ""):
+def run_in_container(command: List[str], workdir: str = "") -> subprocess.CompletedProcess[str]:
     if workdir:
         wd = workdir
     else:
@@ -52,7 +57,7 @@ except Exception as e:
     sys.stderr.write(str(e))
     sys.exit(1)
 """
-    command = ["python", "-c", script, target_path, str(start_line), str(end_line)]
+    command = [_python_bin(), "-c", script, target_path, str(start_line), str(end_line)]
     try:
         result = run_in_container(command)
         if result.returncode == 0:
@@ -84,7 +89,7 @@ except Exception as e:
     sys.stderr.write(str(e))
     sys.exit(1)
 """
-    command = ["python", "-c", script, target_path, old_str, new_str]
+    command = [_python_bin(), "-c", script, target_path, old_str, new_str]
     try:
         result = run_in_container(command)
         if result.returncode == 0:
@@ -105,7 +110,7 @@ files = glob.glob(pattern, recursive=True)
 files = [file for file in files if os.path.isfile(file)]
 print('\\n'.join(files[:200]))
 """
-    command = ["python", "-c", script, target_dir, pattern]
+    command = [_python_bin(), "-c", script, target_dir, pattern]
     try:
         result = run_in_container(command)
         if result.returncode == 0:
@@ -169,15 +174,15 @@ def get_patch() -> str:
 
 def run_command(command: str, workdir: str = "") -> str:
     target_workdir = get_path(workdir) if workdir else ""
-    command = ["bash", "-c", command]
+    cmd = ["bash", "-c", command]
     try:
-        result = run_in_container(command, workdir=target_workdir)
+        result = run_in_container(cmd, workdir=target_workdir)
         return f"Exit: {result.returncode}\n{result.stdout}\n{result.stderr}"
     except Exception as e:
         return f"Error: {str(e)}"
 
 
-def mcp_swe():
+def mcp_swe() -> None:
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -194,7 +199,7 @@ def mcp_swe():
                         "protocolVersion": "2025-03-26",
                         "capabilities": {"tools": {}},
                         "serverInfo": {
-                            "name": "swebench-tools", 
+                            "name": "swebench-tools",
                             "version": "1.0"
                         }
                     }
@@ -212,7 +217,10 @@ def mcp_swe():
                             {"name": "edit_file", "description": "edit_file(filepath: str, old_str: str, new_str: str) -> str"},
                             {"name": "list_files", "description": "list_files(directory: str='.', pattern: str) -> str"},
                             {"name": "search_code", "description": "search_code(pattern: str, file_pattern: str) -> str"},
-                            {"name": "search_function_or_class_definition_in_code", "description": "search_function_or_class_definition_in_code(name: str) -> str"},
+                            {
+                                "name": "search_function_or_class_definition_in_code",
+                                "description": "search_function_or_class_definition_in_code(name: str) -> str",
+                            },
                             {"name": "find_references", "description": "find_references(name: str) -> str"},
                             {"name": "run_tests", "description": "run_tests() -> str"},
                             {"name": "get_patch", "description": "get_patch() -> str"},

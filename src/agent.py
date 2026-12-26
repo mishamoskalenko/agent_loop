@@ -1,12 +1,14 @@
 import time
+from typing import Optional, Union
 from src.llm import LLMClient
 from src.extraction import extract_code
-from src.sandbox import sandbox
+from src.sandbox import MCPClient, sandbox
 from src.validation import SandboxConfig, StepMetrics, SolutionOutput
 
 
 def agent(model_name: str, system_prompt: str, user_prompt: str, provider_url: str,
-          iteration: int, mcp_client, task_id: int, benchmark: str, max_tokens: int) -> SolutionOutput:
+          iteration: int, mcp_client: Optional[MCPClient], task_id: Union[int, str],
+          benchmark: str, max_tokens: int) -> SolutionOutput:
     client = LLMClient(model_name=model_name, provider_url=provider_url)
     config = SandboxConfig()
     step_metrics = []

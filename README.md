@@ -150,7 +150,7 @@ OPENROUTER_API_KEY=your_openrouter_api_key
 uv run sandbox
 
 # With a local stdio MCP server (optional JSON config matching SandboxConfig fields)
-uv run sandbox --mcp-stdio "python mcp_tools_swebench.py"
+uv run sandbox --mcp-stdio "python3 mcp_tools_swebench.py"
 
 # With an HTTP/SSE MCP server
 uv run sandbox --mcp-server "http://localhost:8000/mcp"
@@ -176,10 +176,11 @@ uv run python -m agent_swebench \
   --provider-url "https://api.groq.com/openai/v1"
 ```
 
-#### 4. Linting
+#### 4. Linting, Type Checking & Tests
 
 ```bash
 make lint
+make test
 ```
 
 ## Resources

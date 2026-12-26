@@ -1,5 +1,6 @@
 import argparse
 import json
+import sys
 from src.validation import MBPPTaskInput
 from src.sandbox import MCPClient
 from src.agent import agent
@@ -7,8 +8,8 @@ from src.agent import agent
 
 def agent_mbpp() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--task-file")
-    parser.add_argument("--output")
+    parser.add_argument("--task-file", required=True)
+    parser.add_argument("--output", required=True)
     parser.add_argument("--model-name", default="qwen/qwen3.8-27b")
     # https://api.groq.com/openai/v1  https://openrouter.ai/api/v1
     parser.add_argument("--provider-url", default="https://api.groq.com/openai/v1")
@@ -39,18 +40,18 @@ def agent_mbpp() -> None:
         f"Function Signature: {task.function_definition}\n"
         f"Tests: {task.test_list}\n\n"
     )
-    mcp_client = MCPClient("python mcp_tools_mbpp.py")
-    solution = agent(
-        model_name=args.model_name,
-        user_prompt=user_prompt,
-        system_prompt=system_prompt,
-        iteration=10,
-        provider_url=args.provider_url,
-        mcp_client=mcp_client,
-        task_id=task.task_id,
-        benchmark="mbpp",
-        max_tokens=900
-    )
+    with MCPClient([sys.executable, "mcp_tools_mbpp.py"]) as mcp_client:
+        solution = agent(
+            model_name=args.model_name,
+            user_prompt=user_prompt,
+            system_prompt=system_prompt,
+            iteration=10,
+            provider_url=args.provider_url,
+            mcp_client=mcp_client,
+            task_id=task.task_id,
+            benchmark="mbpp",
+            max_tokens=900
+        )
     with open(args.output, "w") as file:
         file.write(solution.model_dump_json(indent=4))
     print(solution)

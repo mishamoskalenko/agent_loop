@@ -1,0 +1,14 @@
+moulinette.zip
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.pytest_cache/
+.env
+moulinette/
+.venv/
+exams.zip
+exams/
+evaluations/
+dist/
+build/
+*.egg-info/
